@@ -58,7 +58,7 @@ CONFIG_DEFAULTS = {
     "username_field": "userId",       # 用户名表单字段名
     "password_field": "passwd",       # 密码表单字段名
     "check_url": "http://www.baidu.com",  # 连通性检测URL
-    "check_interval": 15,             # 检测间隔（秒）
+    "check_interval": 5,              # 检测间隔（秒，推荐 5~15）
     "verify_ssl": False,              # 是否验证SSL证书
 }
 
@@ -91,30 +91,19 @@ def save_config(config: dict):
 
 
 def check_network(config: dict) -> Tuple[bool, str]:
-    """检测网络连通性，返回 (是否连通, 重定向地址)"""
+    """检测网络连通性（简化版：不跟重定向，仅看状态码）"""
     try:
         url = config.get("check_url", "http://www.baidu.com")
-        resp = req.get(url, timeout=8, allow_redirects=True,
+        resp = req.get(url, timeout=5, allow_redirects=False,
                        verify=config.get("verify_ssl", False))
-        final_url = resp.url
 
-        # 如果配置了认证服务器地址且在最终URL中 → 断网
-        auth_url = config.get("url", "")
-        if auth_url and auth_url.rstrip("/") in final_url:
-            return False, final_url
+        # 200 = 连通，302/其他 = 被重定向到认证页/断网
+        if resp.status_code == 200:
+            return True, resp.url
 
-        # 发现重定向到了非检测URL → 可能断网
-        check_domain = re.search(r'https?://[^/]+', url).group(0)
-        final_domain = re.search(r'https?://[^/]+', final_url)
-        if final_domain and final_domain.group(0) != check_domain:
-            # 被重定向到了另一个域名 → 大概率是认证页面
-            if resp.status_code in (200, 302):
-                return False, final_url
-
-        if resp.status_code in (200, 204):
-            return True, final_url
-
-        return False, final_url
+        # 被重定向 → 从 Location 获取认证页面地址
+        redirect_url = resp.headers.get("Location", "")
+        return False, redirect_url
     except Exception as e:
         return False, ""
 
@@ -263,7 +252,7 @@ def interactive_setup():
     if adv == "y":
         config["username_field"] = input(f"用户名字段名（默认: {config['username_field']}）: ").strip() or config["username_field"]
         config["password_field"] = input(f"密码字段名（默认: {config['password_field']}）: ").strip() or config["password_field"]
-        interval = input("检测间隔秒数（默认 15）: ").strip()
+        interval = input("检测间隔秒数（默认 5）: ").strip()
         if interval.isdigit():
             config["check_interval"] = int(interval)
 
@@ -314,7 +303,7 @@ def main():
     if not config["url"] and not config.get("_auto_discovered"):
         log.warning("未配置认证页面地址，将尝试自动发现（可能不稳定）")
 
-    interval = config.get("check_interval", 15)
+    interval = config.get("check_interval", 5)
     log.info("=" * 40)
     log.info("校园网自动登录程序已启动")
     log.info(f"用户名: {config['username']}")

@@ -27,8 +27,8 @@ AUTH_SERVER=""
 # 检测连通性的外部网站
 CHECK_URL="http://www.baidu.com"
 
-# 检测间隔（秒）
-CHECK_INTERVAL=15
+# 检测间隔（秒）推荐：10~15 秒正常，5 秒极速
+CHECK_INTERVAL=5
 
 # 日志文件路径
 LOG_FILE="/etc/campus_login.log"
@@ -42,43 +42,15 @@ fi
 [ ! -f "$LOG_FILE" ] && touch "$LOG_FILE" && chmod 644 "$LOG_FILE"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $1" >> "$LOG_FILE"; }
 
-# 检测网络连通性，同时获取重定向地址
+# 检测网络连通性（仅检查 HTTP 状态码，不跟重定向）
 check_network() {
-    local info=$(curl -s -L -o /dev/null -w "%{http_code}|%{url_effective}" \
-        --connect-timeout 5 "$CHECK_URL")
-    local code=$(echo "$info" | cut -d'|' -f1)
-    local final_url=$(echo "$info" | cut -d'|' -f2-)
-
-    # 如果配置了 AUTH_SERVER，检查最终地址是否包含它
-    if [ -n "$AUTH_SERVER" ]; then
-        case "$final_url" in
-            *"$AUTH_SERVER"*) return 1 ;;
-        esac
-    else
-        # 未配置时，自动从重定向地址发现认证服务器
-        # 如果被重定向到了非 CHECK_URL 的地址 → 可能断网了
-        case "$final_url" in
-            "$CHECK_URL"|"${CHECK_URL}/") ;;
-            *)
-                # 提取新的认证服务器地址
-                local discovered=$(echo "$final_url" | grep -o 'http://[^/]*' | head -1)
-                if [ -n "$discovered" ] && [ "$discovered" != "$(echo "$CHECK_URL" | grep -o 'http://[^/]*')" ]; then
-                    AUTH_SERVER="$discovered"
-                    return 1
-                fi
-                ;;
-        esac
-    fi
-
-    # 200/204 → 已联网
-    case "$code" in
-        200|204) return 0 ;;
-    esac
-
+    local code=$(curl -s -o /dev/null -w "%{http_code}" \
+        --connect-timeout 3 "$CHECK_URL")
+    [ "$code" = "200" ] && return 0
     return 1
 }
 
-# 获取重定向地址
+# 获取重定向地址（仅在断网时调用）
 get_redirect_url() {
     curl -s -L -o /dev/null -w "%{url_effective}" \
         --connect-timeout 5 "$CHECK_URL" 2>/dev/null
